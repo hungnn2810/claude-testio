@@ -1,0 +1,6 @@
+# Dữ liệu project Test IO là thông tin mật của Test IO và khách hàng, chỉ giữ trên máy
+projects/
+
+node_modules/
+__pycache__/
+.claude/settings.local.json
