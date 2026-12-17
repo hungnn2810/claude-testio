@@ -13,7 +13,7 @@
   ```powershell
   npx --prefix .claude/skills/testio playwright install webkit chromium
   ```
-  `webkit` dùng cho iPhone, iPad, Safari; `chromium` dùng cho Samsung, Google. Windows dùng Edge có sẵn trên máy.
+  `webkit` dùng cho iPhone, iPad, Safari; `chromium` dùng cho Samsung, Google. Windows dùng Edge có sẵn trên máy. Phiên báo `Executable doesn't exist` thì chạy lại lệnh cuối.
 
 ## Bắt đầu một project
 
@@ -44,7 +44,7 @@
 | `/testio <link>` | Làm từ đầu đến cuối |
 | `/testio tóm tắt <link>` | Chỉ tóm tắt project |
 | `/testio test projects/<thư-mục>/tom-tat.md` | Quét tiếp từ file tóm tắt (cycle còn mở) |
-| `/testio test iPhone, khu vực Cart` | Chỉ quét phần bạn nêu |
+| `/testio test iPhone, khu vực Cart` | Chỉ quét phần bạn nêu, quét sâu theo `references/kich-ban.md` |
 | `/testio repro <link>` | Liệt kê bug của tester khác đang mở để tái hiện, đánh dấu bug khớp máy của bạn |
 | `/testio nộp B001` | Điền form bug của bạn, hỏi bạn rồi mới gửi |
 | `/testio nộp R002` | Điền form kết quả tái hiện, hỏi bạn rồi mới gửi |

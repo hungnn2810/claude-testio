@@ -13,8 +13,22 @@ const HELP = `Lenh:
   snap [selector]         cay accessibility co [ref=eN]; dung aria-ref=eN lam selector
   text [selector]         chu dang hien tren trang
   click <selector>        cham (iphone/ipad) hoac bam chuot (windows) phan tu dang hien
+  dblclick <selector>     bam dup / cham hai lan (iphone/ipad: hai click, khong co su kien dblclick)
   fill <selector> <gia tri>
+  type <selector> <chu>   go tung ky tu (goi y tim kiem, o co dinh dang)
   press <phim>            vd Enter, Escape, Tab
+  select <selector> <gia tri hoac nhan>...   chon trong <select>
+  hover <selector>        re chuot (mo menu, tooltip)
+  drag <tu> <den>         keo tha bang chuot
+  upload <selector> <file>...   chon file cho <input type=file>
+  dialog accept [chu] | dismiss   cach tra loi alert/confirm/prompt (mac dinh dismiss)
+  wait <ms | selector>    cho
+  tabs | tab <so> | newtab [url] | closetab   nhieu tab cung mot phien
+  offline on|off          ngat / noi mang cua phien
+  slow <ms>               lam cham moi request fetch/XHR (0 = tat)
+  fail <doan url | off>   lam hong request fetch/XHR co url chua doan do
+  net [doan url]          cac request fetch/XHR/POST gan day, co so thu tu
+  body <so>               noi dung tra ve cua request do
   scroll <px>             so am de cuon len
   back | forward | reload
   rotate                  xoay ngang / doc
@@ -26,6 +40,11 @@ const HELP = `Lenh:
 
 const IDLE_MS = 30 * 60 * 1000;
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+// Che token / mat khau truoc khi in ra: phien co the da dang nhap tay.
+const SECRET = 'pass|token|secret|session|jwt|auth|api_?key|card|cvv';
+const redactUrl = (u) => u.replace(new RegExp(`([?&#][^=&#]*(?:${SECRET})[^=&#]*=)[^&#]*`, 'gi'), '$1***');
+const redactBody = (t) => t.replace(new RegExp(`("[^"]*(?:${SECRET})[^"]*"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, 'gi'), '$1"***"');
 const pipeFor = (name) =>
   process.platform === 'win32' ? `\\\\.\\pipe\\testio-${slug(name)}` : path.join(os.tmpdir(), `testio-${slug(name)}.sock`);
 
@@ -73,11 +92,25 @@ async function serve(device, headless) {
   const pw = loadPlaywright();
   const profile = profileFor(pw, device, headless);
   const browser = await profile.engine.launch(profile.launch);
-  let context, page, events = [];
+  let context, page, events = [], dialogs = [], requests = [], requestNo = 0;
+  let answer = { accept: false }, delay = 0, failPart = '', routed = false;
 
   const short = (u) => u.split('?')[0].slice(0, 200);
   const watch = (p) => {
     page = p;
+    p.on('dialog', async (d) => {
+      const accept = d.type() === 'beforeunload' || answer.accept;
+      const line = `dialog ${d.type()}: "${d.message().slice(0, 300)}" -> ${accept ? 'accept' : 'dismiss'}`;
+      events.push(line);
+      dialogs.push(line);
+      await (accept ? d.accept(answer.text) : d.dismiss()).catch(() => {});
+    });
+    p.on('response', (r) => {
+      const req = r.request();
+      if (!['fetch', 'xhr'].includes(req.resourceType()) && req.method() === 'GET') return;
+      requests.push({ no: ++requestNo, method: req.method(), status: r.status(), url: r.url(), response: r });
+      if (requests.length > 200) requests.shift();
+    });
     p.on('console', (m) => m.type() === 'error' && events.push(`console: ${m.text().slice(0, 300)}`));
     p.on('pageerror', (e) => events.push(`pageerror: ${e.message.slice(0, 300)}`));
     p.on('requestfailed', (r) => events.push(`failed: ${short(r.url())} ${r.failure()?.errorText || ''}`));
@@ -88,6 +121,11 @@ async function serve(device, headless) {
     if (context) await context.close();
     context = await browser.newContext(profile.context); // context moi = phien an danh
     events = [];
+    requests = [];
+    answer = { accept: false };
+    delay = 0;
+    failPart = '';
+    routed = false;
     context.on('page', watch);
     await context.newPage();
   };
@@ -99,7 +137,23 @@ async function serve(device, headless) {
   };
   const target = (selector) => page.locator(selector).filter({ visible: true }).first();
   const clip = (s) => (s.length > 20000 ? `${s.slice(0, 20000)}\n... (cat bot ${s.length - 20000} ky tu, thu hep bang selector)` : s);
-  const where = async () => `${page.url()} | ${await page.title()}`;
+  const where = async () => [`${page.url()} | ${await page.title()}`, ...dialogs.splice(0)].join('\n');
+
+  // Chi chan request khi dang gia lap mang: route lam tat cache cua trinh duyet.
+  const simulate = async (route) => {
+    const req = route.request();
+    if (!['fetch', 'xhr'].includes(req.resourceType())) return route.continue().catch(() => {});
+    if (delay) await sleep(delay);
+    if (failPart && req.url().includes(failPart)) return route.abort().catch(() => {});
+    return route.continue().catch(() => {});
+  };
+  const network = async () => {
+    const needed = delay > 0 || failPart !== '';
+    if (needed && !routed) await context.route('**/*', simulate);
+    if (!needed && routed) await context.unroute('**/*', simulate);
+    routed = needed;
+    return `slow ${delay}ms | fail ${failPart || 'off'}`;
+  };
 
   const commands = {
     async goto([url]) {
@@ -128,6 +182,96 @@ async function serve(device, headless) {
     async back() { await page.goBack(); await settle(); return where(); },
     async forward() { await page.goForward(); await settle(); return where(); },
     async reload() { await page.reload(); await settle(); return where(); },
+    async dblclick([selector]) {
+      const el = target(selector);
+      if (profile.context.hasTouch) {
+        await el.tap({ timeout: 10000 });
+        await el.tap({ timeout: 2000 }).catch((e) => events.push(`cham lan 2 khong duoc: ${e.message.split('\n')[0]}`));
+      } else await el.dblclick({ timeout: 10000 });
+      await settle();
+      return where();
+    },
+    async type([selector, value = '']) {
+      await target(selector).pressSequentially(value, { delay: 80, timeout: 20000 });
+      await settle();
+      return 'ok';
+    },
+    async select([selector, ...values]) {
+      if (!values.length) throw new Error('Thieu gia tri can chon');
+      const chosen = await target(selector).selectOption(values, { timeout: 10000 });
+      await settle();
+      return [`da chon: ${chosen.join(', ')}`, await where()].join('\n');
+    },
+    async hover([selector]) {
+      await target(selector).hover({ timeout: 10000 });
+      await page.waitForTimeout(500);
+      return 'ok';
+    },
+    async drag([from, to]) {
+      await target(from).dragTo(target(to), { timeout: 10000 });
+      await settle();
+      return where();
+    },
+    async upload([selector, ...files]) {
+      if (!files.length) throw new Error('Thieu ten file');
+      // Khong loc theo visible: o chon file thuong bi an sau nut.
+      await page.locator(selector).first().setInputFiles(files, { timeout: 10000 });
+      await settle();
+      return where();
+    },
+    async dialog([mode, text]) {
+      if (!['accept', 'dismiss'].includes(mode)) throw new Error('Dung: dialog accept [chu] | dialog dismiss');
+      answer = { accept: mode === 'accept', text };
+      return `dialog tiep theo: ${mode}${text ? ` "${text}"` : ''}`;
+    },
+    async wait([what = '1000']) {
+      if (/^\d+$/.test(what)) await page.waitForTimeout(Math.min(Number(what), 60000));
+      else await target(what).waitFor({ timeout: 30000 });
+      return where();
+    },
+    async tabs() {
+      const lines = await Promise.all(context.pages().map(async (p, i) => `${p === page ? '*' : ' '} ${i} ${p.url()} | ${await p.title()}`));
+      return lines.join('\n');
+    },
+    async tab([index]) {
+      const next = context.pages()[Number(index)];
+      if (!next) throw new Error(`Khong co tab ${index}`);
+      page = next;
+      await page.bringToFront();
+      return where();
+    },
+    async newtab([url]) {
+      await context.newPage(); // watch() tu chuyen page sang tab moi
+      if (url) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await settle();
+      return where();
+    },
+    async closetab() {
+      if (context.pages().length < 2) throw new Error('Chi con mot tab, dung stop hoac reset');
+      await page.close();
+      return where();
+    },
+    async offline([mode]) {
+      if (!['on', 'off'].includes(mode)) throw new Error('Dung: offline on|off');
+      await context.setOffline(mode === 'on');
+      return `offline ${mode}`;
+    },
+    async slow([ms]) { delay = Math.min(Math.max(Number(ms) || 0, 0), 30000); return network(); },
+    async fail([part]) {
+      if (!part) throw new Error('Dung: fail <doan url> | fail off');
+      failPart = part === 'off' ? '' : part;
+      return network();
+    },
+    async net([part]) {
+      const rows = requests.filter((r) => !part || r.url.includes(part));
+      return clip(rows.map((r) => `#${r.no} ${r.method} ${r.status} ${redactUrl(r.url).slice(0, 200)}`).join('\n') || '(khong co request)');
+    },
+    async body([no]) {
+      const found = requests.find((r) => r.no === Number(String(no).replace('#', '')));
+      if (!found) throw new Error(`Khong co request ${no}, xem lai bang net`);
+      const text = redactBody(await found.response.text());
+      return text.length > 4000 ? `${text.slice(0, 4000)}\n... (cat bot ${text.length - 4000} ky tu)` : text || '(rong)';
+    },
     async rotate() {
       const size = page.viewportSize();
       if (!size) throw new Error('Cua so desktop khong xoay duoc');
@@ -165,9 +309,13 @@ async function serve(device, headless) {
         try {
           if (!Object.hasOwn(commands, cmd)) throw new Error(`Lenh khong co: ${cmd}\n${HELP}`);
           if (cmd === 'shot' && args[0]) args[0] = path.resolve(cwd, args[0]);
+          if (cmd === 'upload') args.splice(1, Infinity, ...args.slice(1).map((f) => path.resolve(cwd, f)));
           socket.end(String(await commands[cmd](args)));
         } catch (e) {
-          socket.end(`ERROR: ${e.message.split('\n').slice(0, 8).join('\n')}`);
+          const lines = e.message.split('\n');
+          // Dong noi ro vi sao bam khong duoc thuong nam sau 8 dong dau.
+          const why = lines.slice(8).find((l) => l.includes('intercepts pointer events'));
+          socket.end(`ERROR: ${[...lines.slice(0, 8), ...(why ? [why] : [])].join('\n')}`);
         }
       });
     });

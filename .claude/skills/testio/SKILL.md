@@ -89,6 +89,8 @@ Không nhập mật khẩu hay thông tin thanh toán, không đặt hàng, khô
 
 Đầu vào là `tom-tat.md`: URL, scope, ngoài scope, **Requested device** ở mục 3, bug đã có ở mục 6. Nếu file của cycle này đã có sẵn thì dùng luôn, không tóm tắt lại; chỉ kiểm tra cycle còn mở, đọc Chat và cập nhật mục 6. File cũ chưa tách Requested device thì đọc lại mục đó trên Test IO và sửa mục 3 trước khi test.
 
+Quét sâu: đọc `references/kich-ban.md` (cạnh file này) trước khi test, lập bản đồ từng chức năng và đi theo kịch bản trong đó. Người dùng chỉ nêu một khu vực thì dồn toàn bộ công sức vào khu vực đó.
+
 Viết test case cho từng khu vực trước khi bấm, để độ phủ không phụ thuộc may rủi: luồng đúng; để trống, khoảng trắng, chuỗi rất dài, ký tự đặc biệt, số 0/âm/rất lớn; Back/Forward, refresh giữa chừng, bấm hai lần; nhiều bộ lọc rồi xoá, sắp xếp sau khi lọc; menu, popup, chữ bị cắt, tràn ngang trên mobile; giá và số lượng khớp nhau giữa các trang. Ưu tiên khu vực còn ít bug đã báo và tổ hợp ít người thử.
 
 Quét website bằng `scripts/browse.js`: mỗi phiên là một trình duyệt ẩn danh (không cookie, không cache, không đăng nhập), không dùng trình duyệt cá nhân của họ. Chỉ mở phiên cho thiết bị trong **Requested device**, mỗi dòng một phiên. Không quét thiết bị ở "Available for reproduction", trừ khi người dùng yêu cầu rõ trong lệnh:
@@ -117,9 +119,11 @@ node .claude/skills/testio/scripts/browse.js iphone log
 node .claude/skills/testio/scripts/browse.js iphone stop
 ```
 
-`browse.js help` liệt kê đủ lệnh.
+`browse.js help` liệt kê đủ lệnh, gồm `select`, `hover`, `type`, `dblclick`, `drag`, `upload`, `dialog`, `tabs` / `newtab`, `offline` / `slow` / `fail`, `net` / `body`.
 
-- Sau thao tác chính, xem `shot` (mở bằng Read) và `log`.
+- Sau thao tác chính, xem `shot` (mở bằng Read) và `log`; dữ liệu thay đổi thì xem thêm `net`.
+- Trên `iphone` / `ipad`, `click` báo `intercepts pointer events` mà `shot` không thấy gì che thì có thể do giả lập (đã gặp trên trang thiếu `meta viewport`): đưa vào `need_you`, không báo bug.
+- Trong Git Bash, tham số bắt đầu bằng `/` bị đổi thành đường dẫn Windows: viết `fail api/cart`, không viết `fail /api/cart`.
 - `goto` trả 403 thì kiểm tra VPN theo Chat; CAPTCHA hoặc chặn truy cập tự động thì báo, không tìm cách lách (không đổi user agent, không cài plugin ẩn tự động hoá).
 - Đây là giả lập: WebKit trên Windows không phải Safari iOS. Bug trên `iphone`/`ipad`, và case cần bàn phím ảo, thanh địa chỉ co giãn hay Apple Pay, phải đưa vào `need_you` để tái hiện trên máy thật.
 - Xong mỗi khu vực thì cập nhật `findings.json` và xuất lại Excel.
