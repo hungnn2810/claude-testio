@@ -23,6 +23,7 @@ STATUS = "Chưa thử,Tái hiện được,Không tái hiện,Trùng/Đã biết
 VI = {
     "Critical": "Nghiêm trọng", "High": "Cao", "Medium": "Trung bình", "Low": "Thấp",
     "Functional": "Chức năng", "Visual": "Giao diện", "Content": "Nội dung",
+    "Performance": "Hiệu năng", "Crash": "Sập ứng dụng",
     "Confirmed": "Đã xác nhận", "Unsure": "Chưa chắc",
     "Pass": "Đạt", "Fail": "Không đạt", "Not run": "Chưa chạy",
 }
@@ -183,18 +184,22 @@ def build(data):
         key=lambda b: (b.get("confidence") != "Confirmed", SEVERITY_ORDER.get(b.get("severity"), 9)),
     )
 
+    # uTest asks how often a bug happens; Test IO findings have no such field.
+    frequency = [("Tần suất", 16)] if any(b.get("frequency") for b in bugs) else []
+
     ws = sheet(
         book,
         SHEETS["bugs"],
         [("Mã", 7), ("Mức độ", 13), ("Loại lỗi", 12), ("Khu vực", 14), ("Tiêu đề", 42), ("Đường dẫn", 32),
          ("Thấy trên", 16), ("Các bước tái hiện", 55), ("Kết quả mong đợi", 32), ("Kết quả thực tế", 42),
          ("Độ chắc chắn", 13), ("Kết quả máy thật", 18), ("Thiết bị + HĐH + Trình duyệt", 28), ("Ghi chú", 28),
-         ("Ghi chú của bạn", 28), ("Đã nộp (lúc, link)", 30)],
+         ("Ghi chú của bạn", 28), ("Đã nộp (lúc, link)", 30)] + frequency,
         [
             [b["id"], vi(b.get("severity")), vi(b.get("type")), b.get("feature"), b["title"], b.get("url"),
              b.get("device"), "\n".join(f"{n}. {s}" for n, s in enumerate(b["steps"], 1)),
              b.get("expected"), b.get("actual"), vi(b.get("confidence")),
              b["status"], b["real_device"], b.get("note", ""), b["my_note"], b["submitted"]]
+            + ([b.get("frequency")] if frequency else [])
             for b in bugs
         ],
     )
